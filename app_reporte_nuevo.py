@@ -54,7 +54,7 @@ from auth_clave import chequear_clave
 # /ping queda abierta (despierta el servidor); los blueprints tienen su propio chequeo.
 _ENDPOINTS_CON_CLAVE = {
     "ejecutar", "ver_estado", "ver_tokens", "ver_logs", "historico", "historico_mensual",
-    "historico_rango", "stock_debug", "stock_data", "sheet_values",
+    "historico_rango", "publicidad_ventas", "stock_debug", "stock_data", "sheet_values",
 }
 
 
@@ -430,6 +430,47 @@ def historico_rango():
             for r in rows
         ]
         return jsonify({"ok": True, "puntos": puntos})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@app.route("/publicidad-ventas")
+def publicidad_ventas():
+    """Por mes: ventas (ingresos del P&L) y publicidad separada en Meta, Google Ads y
+    agencia, en pesos nominales y positivos. Para el gráfico de publicidad vs ventas
+    de la app (la inflación se ajusta allá con /forecast/indice-hechizo)."""
+    if not DATABASE_URL:
+        return jsonify({"ok": False, "error": "DATABASE_URL no configurada"}), 500
+    try:
+        import psycopg2
+        conn = psycopg2.connect(DATABASE_URL, connect_timeout=10)
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT p.anio, p.mes, p.ingresos,
+                   COALESCE(SUM(d.monto) FILTER (WHERE d.rubro = 'pub_meta'), 0),
+                   COALESCE(SUM(d.monto) FILTER (WHERE d.rubro = 'pub_gads'), 0),
+                   COALESCE(SUM(d.monto) FILTER (WHERE d.rubro = 'pub_agencia'), 0),
+                   p.publicidad
+            FROM pnl_mensual p
+            LEFT JOIN detalle_pnl d ON d.anio = p.anio AND d.mes = p.mes
+            GROUP BY p.anio, p.mes, p.ingresos, p.publicidad
+            ORDER BY p.anio, p.mes
+        """)
+        rows = cur.fetchall()
+        cur.close()
+        conn.close()
+        meses = []
+        for anio, mes, ing, meta, gads, agencia, pub in rows:
+            meta, gads, agencia = abs(float(meta)), abs(float(gads)), abs(float(agencia))
+            # lo que haya en Publicidad fuera de los tres rubros conocidos va a "otros"
+            otros = max(0.0, abs(float(pub or 0)) - meta - gads - agencia)
+            meses.append({
+                "periodo": f"{anio}-{mes:02d}",
+                "ventas": round(float(ing or 0)),
+                "meta": round(meta), "gads": round(gads),
+                "agencia": round(agencia), "otros": round(otros),
+            })
+        return jsonify({"ok": True, "meses": meses})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
