@@ -71,6 +71,30 @@ def safe_goto(page, url):
     pace(section=True)
 
 
+def bloquear_userflow(context):
+    """Tiendanube muestra carteles de novedades/onboarding con Userflow.
+    En headless el cartel queda abierto y su fondo (#userflow-ui) tapa los
+    clicks (pasó el 11/12/2026: "userflowjs-modal-backdrop intercepts pointer
+    events" sobre el botón Exportar). Bloqueamos sus scripts de entrada."""
+    context.route(re.compile(r"https?://[^/]*userflow\.com/"),
+                  lambda route: route.abort())
+
+
+def cerrar_carteles(page):
+    """Respaldo por si el cartel aparece igual: Escape y, si sigue, sacarlo del DOM."""
+    try:
+        if page.locator("#userflow-ui").count():
+            page.keyboard.press("Escape")
+            pace()
+            quitados = page.evaluate(
+                "() => { const n = document.querySelectorAll('#userflow-ui');"
+                " n.forEach(e => e.remove()); return n.length; }")
+            if quitados:
+                print(f"[OK] Cartel emergente del admin cerrado ({quitados})")
+    except Exception as e:
+        print(f"[WARN] No se pudo cerrar el cartel emergente: {e}")
+
+
 # =========================
 # S3
 # =========================
@@ -180,6 +204,8 @@ def export_pagonube(page) -> str | None:
             page.wait_for_url("**/payments/pago-nube**", timeout=30000)
         pace(section=True)
 
+    cerrar_carteles(page)
+
     # Esperar el iframe de PagoNube
     frame = page.frame_locator('[data-testid="iframe-app"]')
     try:
@@ -189,6 +215,8 @@ def export_pagonube(page) -> str | None:
     except PWTimeout:
         print(f"[WARN] iframe no encontrado. URL actual: {page.url}")
         raise RuntimeError("No se encontró el botón Exportar de PagoNube")
+
+    cerrar_carteles(page)
 
     # Click en "Exportar listado" si existe (abre modal)
     try:
@@ -216,6 +244,7 @@ def export_pagonube(page) -> str | None:
         print("[WARN] No se encontró el chip de fecha; puede exportar solo el último mes")
 
     # Interceptar la descarga
+    cerrar_carteles(page)
     print("[OK] Disparando export...")
     with page.expect_download(timeout=MAX_TOTAL_SECONDS * 1000) as dl_info:
         frame.get_by_role("button", name="Exportar").click()
@@ -325,6 +354,7 @@ def run():
             accept_downloads=True,
         )
 
+        bloquear_userflow(context)
         cargar_session(context)
 
         page = context.new_page()
