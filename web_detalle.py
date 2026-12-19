@@ -177,6 +177,7 @@ C_SHEET = [
 
 def _ventas_rubro(rubro, d, h):
     """Rubros que salen de las órdenes de Tiendanube (misma clasificación que fetch_tiendanube)."""
+    COSTO = "COALESCE(envio_costo, envio_cobrado)"   # ventas-service no llena envio_costo
     exprs = {
         "ventas_min": ("subtotal", "tipo = 'minorista'"),
         "ventas_may": ("subtotal", "tipo = 'mayorista'"),
@@ -184,15 +185,16 @@ def _ventas_rubro(rubro, d, h):
         "dto_may": ("-descuento", "tipo = 'mayorista' AND descuento <> 0"),
         "envio_min": ("envio_cobrado", "tipo = 'minorista' AND envio_cobrado <> 0"),
         "envio_may": ("envio_cobrado", "tipo = 'mayorista' AND envio_cobrado <> 0"),
-        "envio_andreani": ("-envio_cobrado", "envio_cobrado <> 0 AND tracking LIKE '%%36000%%'"),
-        "envio_correo": ("-envio_cobrado",
-                         "envio_cobrado <> 0 AND tracking NOT LIKE '%%36000%%' AND tracking LIKE '%%1978%%'"
+        # Costo = lo que paga Hechizo (incluye envíos gratis); misma regla que costo_envio() del P&L.
+        "envio_andreani": (f"-{COSTO}", f"{COSTO} <> 0 AND tracking LIKE '%%36000%%'"),
+        "envio_correo": (f"-{COSTO}",
+                         f"{COSTO} <> 0 AND tracking NOT LIKE '%%36000%%' AND tracking LIKE '%%1978%%'"
                          " AND (anio * 100 + mes) >= 202408"),
-        "envio_moto": ("-envio_cobrado",
-                       "envio_cobrado <> 0 AND tracking NOT LIKE '%%36000%%' AND tracking NOT LIKE '%%1978%%'"
+        "envio_moto": (f"-{COSTO}",
+                       f"{COSTO} <> 0 AND tracking NOT LIKE '%%36000%%' AND tracking NOT LIKE '%%1978%%'"
                        " AND carrier = 'moto'"),
-        "envio_otro": ("-envio_cobrado",
-                       "envio_cobrado <> 0 AND tracking NOT LIKE '%%36000%%' AND tracking NOT LIKE '%%1978%%'"
+        "envio_otro": (f"-{COSTO}",
+                       f"{COSTO} <> 0 AND tracking NOT LIKE '%%36000%%' AND tracking NOT LIKE '%%1978%%'"
                        " AND carrier <> 'moto' AND COALESCE(tracking, '') <> ''"),
     }
     valor, cond = exprs[rubro]

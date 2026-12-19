@@ -223,6 +223,17 @@ def carrier_de(tracking, medio_env):
     if es_moto(medio_env):    return "moto"
     return "otro"
 
+COSTO_ENVIO_REAL_DESDE = (2024, 8)   # antes el correo sale del histórico de facturas (no duplicar)
+
+def costo_envio(o, k):
+    """Lo que le cuesta el envío a Hechizo. TN guarda lo que pagó el cliente (shipping_cost_customer)
+    y lo que paga la tienda (shipping_cost_owner): son iguales salvo en los envíos gratis, donde
+    el cliente paga 0 y la tienda paga el envío igual (Envío Nube lo factura). Nunca es menor."""
+    cust = safe_float(o.get("shipping_cost_customer", 0))
+    if tuple(k) < COSTO_ENVIO_REAL_DESDE:
+        return cust
+    return max(cust, safe_float(o.get("shipping_cost_owner", 0)))
+
 def _col_idx(header_list, *keywords):
     h = [str(x).strip().lower() for x in header_list]
     for kw in keywords:
@@ -329,17 +340,18 @@ def guardar_ventas_db(orders):
             o.get("payment_status",""), o.get("shipping_status",""),
             str(o.get("gateway_name","") or o.get("gateway","")),
             str(o.get("shipping_tracking_number","") or ""),
-            dt, anio_nacimiento_orden(o),
+            dt, anio_nacimiento_orden(o), costo_envio(o, (dt.year, dt.month)),
         ))
     sql = """
         INSERT INTO ventas
             (orden_id, fecha, anio, mes, cliente, email,
              subtotal, descuento, envio_cobrado, total,
-             tipo, carrier, estado_pago, estado_envio, medio_pago, tracking, creada, nacimiento_est)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+             tipo, carrier, estado_pago, estado_envio, medio_pago, tracking, creada, nacimiento_est,
+             envio_costo)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         ON CONFLICT (orden_id) DO UPDATE SET
             subtotal=EXCLUDED.subtotal, descuento=EXCLUDED.descuento,
-            envio_cobrado=EXCLUDED.envio_cobrado, total=EXCLUDED.total,
+            envio_cobrado=EXCLUDED.envio_cobrado, envio_costo=EXCLUDED.envio_costo, total=EXCLUDED.total,
             tipo=EXCLUDED.tipo, carrier=EXCLUDED.carrier,
             estado_pago=EXCLUDED.estado_pago, estado_envio=EXCLUDED.estado_envio,
             tracking=EXCLUDED.tracking, creada=EXCLUDED.creada,
@@ -869,17 +881,18 @@ def fetch_tiendanube():
         acum[f"envio_{prefix}"][k]  += shipping_cust
         acum[f"dto_{prefix}"][k]    -= discount
 
-        if shipping_cust:
+        costo = costo_envio(o, k)   # incluye los envíos gratis (el cliente pagó 0)
+        if costo:
             carrier = carrier_de(tracking, medio_env)
             if carrier == "andreani":
-                acum["envio_andreani"][k]  -= shipping_cust
+                acum["envio_andreani"][k]  -= costo
             elif carrier == "correo":
-                acum["envio_correo_tn"][k] -= shipping_cust
+                acum["envio_correo_tn"][k] -= costo
             elif carrier == "moto":
-                acum["envio_moto"][k]      -= shipping_cust
+                acum["envio_moto"][k]      -= costo
             elif tracking.strip():
                 # solo contar como "otro" si tiene tracking (evita envios nube sin despachar)
-                acum["envio_otro"][k]      -= shipping_cust
+                acum["envio_otro"][k]      -= costo
 
 
     return {k: dict(v) for k, v in acum.items()}, orders
