@@ -83,6 +83,10 @@ def bloquear_userflow(context):
 def cerrar_carteles(page):
     """Respaldo por si el cartel aparece igual: Escape y, si sigue, sacarlo del DOM."""
     try:
+        # Globitos de novedades del admin (ej. "Pago Nube ahora está en Finanzas").
+        # Solo la página de afuera: los popovers del iframe de PagoNube no se tocan.
+        page.add_style_tag(
+            content="#nimbus-popover-floating{display:none!important}")
         if page.locator("#userflow-ui").count():
             page.keyboard.press("Escape")
             pace()
@@ -189,19 +193,24 @@ def export_pagonube(page) -> str | None:
     # (evita redirect de re-auth que ocurre navegando directo a /payments/pago-nube)
     print("[NAV] Buscando link de Pago Nube en el dashboard...")
     try:
-        link = page.get_by_role("link", name="Pago Nube")
+        # Por href y no por nombre: el 21/12/2026 TN renombró el menú
+        # "Pago Nube" a "Finanzas" y el export dejó de encontrarlo.
+        link = page.locator('a[href*="/admin/nuvempago"]').first
         link.wait_for(state="visible", timeout=15000)
-        link.click()
+        # dispatch_event: el globito "Pago Nube ahora está en Finanzas" tapa el link
+        link.dispatch_event("click")
+        page.wait_for_url("**/nuvempago/**", timeout=15000)
         page.wait_for_load_state("domcontentloaded", timeout=30000)
         pace(section=True)
         print(f"[OK] Navegado a: {page.url}")
     except PWTimeout:
         print("[WARN] Link no encontrado, navegando directo...")
-        page.goto(f"{BASE_ADMIN}/payments/pago-nube",
+        # /admin/v2/payments/pago-nube ya no existe: redirige al dashboard
+        page.goto(BASE_ADMIN.replace("/v2", "") + "/nuvempago/",
                   wait_until="domcontentloaded", timeout=30000)
         if "code=" in page.url or "sessionId=" in page.url:
             print("[WAIT] Redirect de re-auth detectado, esperando...")
-            page.wait_for_url("**/payments/pago-nube**", timeout=30000)
+            page.wait_for_url("**/nuvempago/**", timeout=30000)
         pace(section=True)
 
     cerrar_carteles(page)
