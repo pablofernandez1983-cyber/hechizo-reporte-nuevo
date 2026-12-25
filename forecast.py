@@ -47,6 +47,15 @@ BINS_MES = 200
 # antes pasó de 26% de error (siempre corto) a 8%; mes en curso dic 12% -> 8%; el resto
 # igual. Un factor para enero (+14/+20%) empeoraba enero y feb-mar: descartado.
 ESTACION = {12: 1.30}
+# Diciembre no es parejo: pico hasta el 18, afloja del 19 al 23, 24-25 casi nada y después
+# vuelve a un día normal. PEDIDOS_DIC reparte el 1.30 entre los tramos (pedidos por día; sólo
+# importa la proporción). Definido por Pablo (25/12/2026): 2026 se proyecta con la forma de
+# 2025; de 2027 en adelante, con el promedio de todos los diciembres completos desde 2023
+# (se leen de la base; las constantes son el respaldo).
+TRAMOS_DIC = ((1, 18), (19, 23), (24, 25), (26, 31))
+PEDIDOS_DIC = {2023: (157, 22, 18, 29), 2024: (237, 58, 19, 71), 2025: (189, 37, 4, 41)}
+DIC_REFERENCIA = {2026: (2025,)}
+DIC_DESDE = 2023
 
 IPC_URL = ("https://apis.datos.gob.ar/series/api/series/"
            "?ids=148.3_INIVELNAL_DICI_M_26&limit=100&format=json&start_date=2021-01-01")
@@ -152,8 +161,28 @@ def _curva(pesos):
     return c
 
 
+_dic_cache = {"ts": 0, "pedidos": PEDIDOS_DIC}
+
+
+def _tramo_dic(dia):
+    return next(i for i, (a, b) in enumerate(TRAMOS_DIC) if a <= dia <= b)
+
+
+def _forma_dic(anio):
+    """Peso por tramo (promedio 1 en el mes) para proyectar el diciembre de `anio`."""
+    pedidos = _dic_cache["pedidos"]
+    anios = DIC_REFERENCIA.get(anio) or [y for y in pedidos if DIC_DESDE <= y < anio]
+    anios = [y for y in anios if sum(pedidos.get(y, ())) > 0]
+    if not anios:
+        return (1.0,) * len(TRAMOS_DIC)
+    return tuple(
+        sum(pedidos[y][i] / (b - a + 1) * 31 / sum(pedidos[y]) for y in anios) / len(anios)
+        for i, (a, b) in enumerate(TRAMOS_DIC))
+
+
 def _est(d):
-    return ESTACION.get(d.month, 1.0)
+    e = ESTACION.get(d.month, 1.0)
+    return e * _forma_dic(d.year)[_tramo_dic(d.day)] if d.month == 12 else e
 
 
 def _est_periodo(ini, fin):
@@ -209,8 +238,12 @@ def calcular(gran, ventas, ahora, indice=None):
         for t, tot in ventas:
             if p_ini <= t < ini:
                 b = t.hour if gran == "dia" else t.weekday() * 24 + t.hour
-                pesos[b] += tot
+                pesos[b] += tot / _est(t)
+        if gran == "semana":   # una semana que cruza tramos (Navidad) no se reparte como siempre
+            pesos = [p * _est(ini + timedelta(hours=h)) for h, p in enumerate(pesos)]
         curva = _curva(pesos)
+    elif ini.month == 12:
+        curva = _curva([_est(ini + timedelta(days=i)) for i in range(31)])
     else:
         curvas = []
         for k in range(1, MESES_PERFIL + 1):
@@ -276,7 +309,7 @@ def futuros(gran, ventas, ahora, hasta, indice=None):
             real_w += tot * ref / indice(t) / e
             cant_w += 1 / e
         if t >= p_ini:
-            por_dow[t.weekday()] += tot
+            por_dow[t.weekday()] += tot / _est(t)
     tot_dow = sum(por_dow) or 1
     factor_dow = [7 * x / tot_dow for x in por_dow] if sum(por_dow) else [1.0] * 7
     diario_real, diario_cant = real_w / n_w, cant_w / n_w
@@ -310,6 +343,34 @@ def _leer_ventas(desde):
         return [(r[0], float(r[1] or 0)) for r in cur.fetchall()]
     finally:
         conn.close()
+
+
+def _actualizar_dic():
+    """Pedidos de cada diciembre ya terminado, por tramo. Si falla, quedan los últimos buenos."""
+    if time.time() - _dic_cache["ts"] < HZ_TTL:
+        return
+    try:
+        import psycopg2
+        conn = psycopg2.connect(os.environ["DATABASE_URL"], connect_timeout=10)
+        try:
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT EXTRACT(YEAR FROM c)::int, EXTRACT(DAY FROM c)::int, COUNT(*)
+                FROM (SELECT creada AT TIME ZONE %(tz)s AS c FROM ventas
+                      WHERE estado_pago IN ('paid', 'authorized')) x
+                WHERE EXTRACT(MONTH FROM c) = 12
+                  AND c < DATE_TRUNC('month', NOW() AT TIME ZONE %(tz)s)
+                GROUP BY 1, 2
+            """, {"tz": TZ})
+            pedidos = {}
+            for y, dia, n in cur.fetchall():
+                if y >= DIC_DESDE:
+                    pedidos.setdefault(y, [0] * len(TRAMOS_DIC))[_tramo_dic(dia)] += n
+        finally:
+            conn.close()
+        _dic_cache.update(ts=time.time(), pedidos={**PEDIDOS_DIC, **pedidos})
+    except Exception as e:
+        print(f"[WARN] forecast: no se pudo leer la forma de diciembre ({e})")
 
 
 @forecast_bp.route("/forecast/ipc")
@@ -487,6 +548,7 @@ def forecast():
         ini, _, _ = _limites(gran, ahora)
         desde = _menos_meses(ini, MESES_PERFIL) - timedelta(days=DIAS_PERFIL if gran != "mes" else 0)
         ventas = _leer_ventas(desde)
+        _actualizar_dic()
         res = calcular(gran, ventas, ahora)
         if hasta:
             res["futuros"] = futuros(gran, ventas, ahora, hasta)
