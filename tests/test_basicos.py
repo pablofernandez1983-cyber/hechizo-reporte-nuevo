@@ -17,6 +17,18 @@ import reporte_nuevo as rn
 import stock_notifications as sn
 
 
+class AnioNuevo(unittest.TestCase):
+    def test_el_reporte_incluye_el_anio_en_curso(self):
+        from datetime import datetime
+        from unittest import mock
+        for hoy, ultimo in ((datetime(2026, 12, 31), (2026, 12)), (datetime(2027, 1, 1), (2027, 1))):
+            with mock.patch.dict(os.environ, {"ANO_HASTA": "2026"}), mock.patch.object(rn, "ahora_ar", lambda h=hoy: h):
+                periodos, _ = rn.construir_pnl({})
+            self.assertEqual(periodos[0][1], 1)
+            self.assertEqual(periodos[-1], ultimo)
+            self.assertIn((2026, 1), periodos)
+
+
 class SafeFloat(unittest.TestCase):
     def test_formatos(self):
         casos = {

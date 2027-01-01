@@ -12,8 +12,10 @@ TZ_AR = timezone(timedelta(hours=-3))
 def ahora_ar(): return datetime.now(TZ_AR)
 
 ANO_DESDE = int(os.environ.get("ANO_DESDE", 2022))
-ANO_HASTA = int(os.environ.get("ANO_HASTA", ahora_ar().year))
-ANO       = ANO_HASTA  # compatibilidad
+def ano_hasta():
+    """Año en curso. Se calcula en cada corrida y no se configura: con una variable fija
+    (ANO_HASTA=2026) el 1/1/2027 el reporte siguió sin escribir el año nuevo."""
+    return ahora_ar().year
 SHEET_ID_RESUMEN    = os.environ.get("SHEET_ID_RESUMEN",    "1nUWfj9u0y7M7n2fNG6v55WnIxAedPpBxQZFUXk28nlI")
 SHEET_ID_GASTOS     = os.environ.get("SHEET_ID_GASTOS",     "1Eswje16JVngNEPTpq8f2-_2tjO8XAbsBBJnCIaqNkRY")
 SHEET_ID_GOOGLE_ADS = os.environ.get("SHEET_ID_GOOGLE_ADS", "1dNJReQ2zxMxRcs0tFTdhdPPAGaXzxqOJIRWDcY9KMPI")
@@ -1491,7 +1493,7 @@ def _leer_solapa_filas(posibles_nombres, col_valor, es_ingreso, label, verbose=T
                 primer_anio_explicito = k_test[0]; break
 
         if primer_anio_explicito is None:
-            primer_anio_explicito = ANO
+            primer_anio_explicito = ano_hasta()
 
         filas = []
         ultimo_anio = primer_anio_explicito
@@ -1541,7 +1543,7 @@ def _leer_tn_abono_filas(verbose=True):
         data_rows = tn_rows[1:] if i_f >= 0 else tn_rows
         i_f = max(i_f, 0)
         i_v = 1  # columna B = importe
-        ultimo_anio = ANO
+        ultimo_anio = ano_hasta()
         for row in data_rows:
             f = str(row[i_f]).strip() if len(row) > i_f else ""
             if not f: continue
@@ -1694,7 +1696,7 @@ def combinar_rubros(tn, mp, meta, gads, pagonube, mp_hist, manuales):
 # ═══════════════════════════════════════════════════════════════
 
 def construir_pnl(datos):
-    periodos = [(y, m) for y in range(ANO_DESDE, ANO_HASTA + 1) for m in range(1, 13)
+    periodos = [(y, m) for y in range(ANO_DESDE, ano_hasta() + 1) for m in range(1, 13)
                if (y, m) <= (ahora_ar().year, ahora_ar().month)]
     tabla = {
         rid: {p: round(datos.get(rid,{}).get(p, 0.0), 2) for p in periodos}
@@ -1852,7 +1854,7 @@ def escribir_trigger(estado, detalle):
 
 def main():
     log("=" * 55)
-    log(f"HECHIZO REPORTE NUEVO — año {ANO}")
+    log(f"HECHIZO REPORTE NUEVO — año {ano_hasta()}")
     log(f"S3 bucket: {'configurado' if S3_BUCKET else 'NO configurado'}")
     log("=" * 55)
 
